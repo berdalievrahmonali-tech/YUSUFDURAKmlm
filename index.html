@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Durak onlayn</title>
+<style>
+:root{--bg:#123c35;--panel:#0c2b26;--fg:#f4f1e6;--muted:#a9c4b9;--acc:#f2b63d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;min-height:100vh}
+main{max-width:640px;margin:auto;padding:16px}
+h1{margin:24px 0 16px;font-size:32px}
+input,button{font:inherit;border-radius:10px;border:0;padding:12px 16px}
+input{width:100%;margin-bottom:10px}
+button{background:var(--acc);color:#1b1405;font-weight:700;cursor:pointer}
+button.alt{background:var(--panel);color:var(--fg)}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.box{background:var(--panel);border-radius:14px;padding:12px;margin-bottom:12px}
+.muted{color:var(--muted)}
+.code{font-size:36px;letter-spacing:6px;font-weight:800;user-select:all}
+.pl{background:var(--panel);border-radius:10px;padding:6px 10px;font-size:14px;border:2px solid transparent}
+.pl.act{border-color:var(--acc)}
+.table{min-height:170px;display:flex;flex-wrap:wrap;gap:14px;align-content:center;justify-content:center;margin:12px 0}
+.pair{position:relative;width:74px;height:108px}
+.pair .card{position:absolute;left:0;top:0}
+.pair .card+.card{left:14px;top:20px;transform:rotate(8deg)}
+.card{width:58px;height:86px;background:#fffdf6;color:#161616;border-radius:8px;padding:4px 6px;font-weight:800;font-size:18px;line-height:1.05;text-align:left;box-shadow:0 2px 6px #0007;flex:none}
+.card b{display:block;font-size:30px;text-align:center;margin-top:8px}
+.card.red{color:#c4202b}
+.hand{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:10px 0}
+button.card.sel{outline:4px solid var(--acc);transform:translateY(-6px)}
+#msg{min-height:24px;text-align:center;color:var(--acc)}
+.hero{text-align:center;padding:20px 0 8px}
+.fan{display:flex;justify-content:center;height:104px}
+.fan .card{margin:0 -7px}
+.fan .card:nth-child(1){transform:rotate(-18deg) translateY(12px)}
+.fan .card:nth-child(2){transform:rotate(-6deg)}
+.fan .card:nth-child(3){transform:rotate(6deg)}
+.fan .card:nth-child(4){transform:rotate(18deg) translateY(12px)}
+.hero h1{margin:14px 0 2px;font-size:44px;letter-spacing:3px}
+.box h2{margin:0 0 10px;font-size:17px}
+.wide{width:100%;margin-top:8px}
+#code{text-transform:uppercase;text-align:center;letter-spacing:4px}
+.join{display:flex;gap:8px}.join input{margin:0;min-width:0}
+select{font:inherit;border-radius:10px;border:0;padding:12px}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script id="engine">
+const SUITS=['♠','♥','♦','♣'], RANKS=['6','7','8','9','10','J','Q','K','A'];
+const rank=c=>c%9, suit=c=>Math.floor(c/9);
+function newGame(n){
+  const deck=[...Array(36).keys()];
+  for(let i=35;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]];}
+  const hands=Array.from({length:n},()=>deck.splice(0,6));
+  const trumpCard=deck[0], trump=suit(trumpCard);
+  let att=0,low=99;
+  hands.forEach((h,i)=>h.forEach(c=>{if(suit(c)===trump&&rank(c)<low){low=rank(c);att=i;}}));
+  const g={deck,hands,trump,trumpCard,att,def:0,table:[],passed:[],taking:false,limit:6,over:false,loser:null};
+  g.def=nextIn(g,att); g.limit=Math.min(6,hands[g.def].length);
+  return g;
+}
+function nextIn(g,i){
+  const n=g.hands.length;
+  for(let k=1;k<=n;k++){const j=(i+k)%n;if(g.hands[j].length)return j;}
+  return i;
+}
+function beats(g,a,d){
+  return suit(a)===suit(d)?rank(d)>rank(a):suit(d)===g.trump;
+}
+function canAttack(g,p,c){
+  if(g.over||p===g.def||g.table.length>=g.limit||!g.hands[p].includes(c))return false;
+  if(!g.table.length)return p===g.att;
+  return g.table.some(t=>rank(t.a)===rank(c)||(t.d!==null&&rank(t.d)===rank(c)));
+}
+function canDefend(g,p,c,i){
+  const t=g.table[i];
+  return !g.over&&!g.taking&&p===g.def&&!!t&&t.d===null&&g.hands[p].includes(c)&&beats(g,t.a,c);
+}
+const allBeaten=g=>g.table.every(t=>t.d!==null);
+function canPass(g,p){
+  return !g.over&&p!==g.def&&g.table.length>0&&(g.taking||allBeaten(g))&&g.hands[p].length>0&&!g.passed.includes(p);
+}
+function act(g,p,m){
+  const h=g.hands[p];
+  if(!h||g.over)return false;
+  const remove=c=>h.splice(h.indexOf(c),1);
+  if(m.type==='attack'){
+    if(!canAttack(g,p,m.card))return false;
+    remove(m.card);g.table.push({a:m.card,d:null});g.passed=[];
+  }else if(m.type==='defend'){
+    if(!canDefend(g,p,m.card,m.i))return false;
+    remove(m.card);g.table[m.i].d=m.card;g.passed=[];
+  }else if(m.type==='take'){
+    if(p!==g.def||g.taking||!g.table.length||allBeaten(g))return false;
+    g.taking=true;g.passed=[];
+  }else if(m.type==='pass'){
+    if(!canPass(g,p))return false;
+    g.passed.push(p);
+  }else return false;
+  settle(g);return true;
+}
+function settle(g){
+  if(!g.table.length)return;
+  const done=g.taking||allBeaten(g);
+  if(!done)return;
+  const full=g.table.length>=g.limit||(!g.taking&&!g.hands[g.def].length);
+  const waiting=g.hands.some((h,i)=>i!==g.def&&h.length&&!g.passed.includes(i));
+  if(!full&&waiting)return;
+  const took=g.taking, def=g.def, n=g.hands.length;
+  if(took)g.table.forEach(t=>{g.hands[def].push(t.a);if(t.d!==null)g.hands[def].push(t.d);});
+  const order=[g.att];
+  for(let k=0;k<n;k++){const i=(g.att+k)%n;if(i!==def&&!order.includes(i))order.push(i);}
+  order.push(def);
+  order.forEach(i=>{while(g.hands[i].length<6&&g.deck.length)g.hands[i].push(g.deck.pop());});
+  g.table=[];g.passed=[];g.taking=false;
+  const left=g.hands.map((h,i)=>h.length?i:-1).filter(i=>i>=0);
+  if(left.length<2){g.over=true;g.loser=left.length?left[0]:null;return;}
+  g.att=(!took&&g.hands[def].length)?def:nextIn(g,def);
+  g.def=nextIn(g,g.att);
+  g.limit=Math.min(6,g.hands[g.def].length);
+}
+</script>
+<script id="ui">
+const app=document.getElementById('app');
+const PREFIX='durak-uz-v2-';
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const token=store.get('durakToken')||Math.random().toString(36).slice(2);store.set('durakToken',token);
+let timer,botTimer,busy=false,peer,isHost=false,code='',hostConn,players=[],game=null,view=null,sel=null,note='';
+
+const myName=()=>{const v=document.getElementById('name').value.trim().slice(0,14)||"O'yinchi";store.set('durakName',v);return v;};
+function home(){
+  const invite=location.hash.slice(1).toUpperCase();
+  app.innerHTML=`<div class="hero"><div class="fan">${[8,17,26,35].map(c=>card(c)).join('')}</div>
+  <h1>DURAK</h1><div class="muted">36 karta · do'stlar yoki botlar bilan · v3</div></div>
+  <p id="msg">${esc(note)}</p>
+  <div class="box"><input id="name" placeholder="Ismingiz" maxlength="14" value="${esc(store.get('durakName')||'')}" style="margin:0"></div>
+  <div class="box"><h2>🤖 Botga qarshi (internetsiz)</h2><div class="row"><select id="bots"><option value="1">1 ta bot</option><option value="2">2 ta bot</option><option value="3">3 ta bot</option></select><button id="solo" style="flex:1">O'ynash</button></div></div>
+  <div class="box"><h2>🌐 Do'stlar bilan onlayn</h2><div class="join"><input id="code" placeholder="KOD" maxlength="5" value="${esc(invite)}"><button id="join">Kirish</button></div>
+  <button id="make" class="alt wide" style="border:2px solid var(--acc)">Yangi xona ochish</button></div>`;
+  document.getElementById('solo').onclick=()=>solo(myName(),+document.getElementById('bots').value);
+  document.getElementById('make').onclick=()=>host(myName());
+  document.getElementById('join').onclick=()=>{
+    const c=document.getElementById('code').value.trim().toUpperCase();
+    if(c.length===5)join(c,myName());else say('5 belgili kodni yozing');
+  };
+}
+function say(t){note=t;const e=document.getElementById('msg');if(e)e.textContent=t;}
+function reset(t){clearTimeout(timer);clearTimeout(botTimer);busy=false;if(peer)peer.destroy();peer=null;view=null;game=null;players=[];note=t;home();}
+
+/* Ulanish: telefonlar server (MQTT) orqali bog'lanadi */
+const CDN=['https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js','https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js'];
+const BROKERS=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081'];
+function loadPeer(i=0){
+  if(window.mqtt)return Promise.resolve();
+  if(i>=CDN.length)return Promise.reject();
+  return new Promise((ok,no)=>{const e=document.createElement('script');e.src=CDN[i];e.onload=ok;e.onerror=no;document.head.appendChild(e);}).catch(()=>loadPeer(i+1));
+}
+function emitter(o){
+  const h={};
+  o.on=(e,f)=>{(h[e]=h[e]||[]).push(f);};
+  o.once=(e,f)=>{let done=false;o.on(e,x=>{if(!done){done=true;f(x);}});};
+  o.emit=(e,x)=>(h[e]||[]).slice().forEach(f=>f(x));
+  return o;
+}
+const rid=()=>Math.random().toString(36).slice(2,10);
+class Peer{
+  constructor(id,url){
+    emitter(this);this.destroyed=false;this.conns={};this.client=null;this.bye=null;
+    if(id)this.listen(id,url);else setTimeout(()=>this.emit('open'),0);
+  }
+  listen(id,url){
+    let opened=false;
+    const cl=this.client=mqtt.connect(url,{reconnectPeriod:2000,will:{topic:id+'/all',payload:'{"t":"close"}',qos:1}});
+    const out=(c,m)=>cl.publish(id+'/c/'+c,JSON.stringify(m),{qos:1});
+    setTimeout(()=>{if(!opened&&!this.destroyed)this.emit('error',{type:'server'});},6000);
+    this.bye=()=>cl.publish(id+'/all','{"t":"close"}',{qos:1});
+    cl.on('connect',()=>cl.subscribe(id+'/h',{qos:1},err=>{
+      if(err)return this.emit('error',{type:'server'});
+      if(!opened){opened=true;this.emit('open');}
+    }));
+    cl.on('message',(t,buf)=>{
+      let m;try{m=JSON.parse(buf.toString());}catch(e){return;}
+      let conn=this.conns[m.c];
+      if(m.t==='open'){
+        if(!conn){
+          conn=this.conns[m.c]=emitter({open:true});
+          conn.send=d=>out(m.c,{t:'data',d});
+          this.emit('connection',conn);
+        }
+        out(m.c,{t:'ok'});
+      }else if(conn&&m.t==='data')conn.emit('data',m.d);
+      else if(conn&&m.t==='close'){conn.open=false;delete this.conns[m.c];conn.emit('close');}
+    });
+    cl.on('error',()=>{if(!opened)this.emit('error',{type:'server'});});
+  }
+  connect(id,url){
+    if(this.client)this.client.end(true);
+    const c=rid(),conn=emitter({open:false});
+    const cl=this.client=mqtt.connect(url,{reconnectPeriod:0,will:{topic:id+'/h',payload:JSON.stringify({c,t:'close'}),qos:1}});
+    const out=m=>cl.publish(id+'/h',JSON.stringify({c,...m}),{qos:1});
+    const live=()=>!this.destroyed&&this.client===cl;
+    conn.send=d=>out({t:'data',d});
+    this.bye=()=>out({t:'close'});
+    const wait=setTimeout(()=>{if(live()&&!conn.open)this.emit('error',{type:'peer-unavailable'});},9000);
+    const lost=()=>{if(live()&&conn.open){conn.open=false;conn.emit('close');}};
+    cl.on('connect',()=>cl.subscribe([id+'/c/'+c,id+'/all'],{qos:1},()=>out({t:'open'})));
+    cl.on('message',(t,buf)=>{
+      if(!live())return;
+      let m;try{m=JSON.parse(buf.toString());}catch(e){return;}
+      if(m.t==='ok'&&!conn.open){conn.open=true;clearTimeout(wait);conn.emit('open');}
+      else if(m.t==='data')conn.emit('data',m.d);
+      else if(m.t==='close')lost();
+    });
+    cl.on('close',lost);
+    return conn;
+  }
+  reconnect(){}
+  destroy(){
+    this.destroyed=true;
+    if(this.client){if(this.bye)this.bye();this.client.end();}
+  }
+}
+const BLOCKED="Serverga ulanib bo'lmadi. Internetni almashtirib (Wi-Fi yoki mobil) qayta urinib ko'ring.";
+function online(start){
+  if(busy)return;busy=true;say('Ulanmoqda…');
+  timer=setTimeout(()=>reset(BLOCKED+' (vaqt tugadi)'),30000);
+  loadPeer().then(()=>{if(busy)start();}).catch(()=>reset(BLOCKED+' (kutubxona yuklanmadi)'));
+}
+function ready(){clearTimeout(timer);busy=false;}
+
+/* BOT */
+function solo(name,n){
+  if(busy)return;isHost=true;code='';note='';
+  players=[{name,token}];
+  for(let i=1;i<=n;i++)players.push({name:'Bot '+i,bot:true});
+  game=newGame(players.length);broadcast();
+}
+function botMove(g,p){
+  const cost=c=>rank(c)+(suit(c)===g.trump?20:0);
+  const h=[...g.hands[p]].sort((a,b)=>cost(a)-cost(b));
+  if(p===g.def){
+    const i=g.table.findIndex(t=>t.d===null);
+    if(i<0||g.taking)return null;
+    const c=h.find(c=>canDefend(g,p,c,i));
+    return c===undefined?{type:'take'}:{type:'defend',card:c,i};
+  }
+  const c=h.find(c=>canAttack(g,p,c)&&(!g.table.length||suit(c)!==g.trump));
+  if(c!==undefined)return {type:'attack',card:c};
+  return canPass(g,p)?{type:'pass'}:null;
+}
+function runBots(){
+  clearTimeout(botTimer);
+  if(!game||game.over)return;
+  botTimer=setTimeout(()=>{
+    for(let p=0;p<players.length;p++){
+      if(!players[p].bot)continue;
+      const m=botMove(game,p);
+      if(m&&act(game,p,m))return broadcast();
+    }
+  },900);
+}
+
+/* HOST: o'yin holati faqat shu yerda saqlanadi */
+function host(name){online(()=>openRoom(name));}
+function openRoom(name,b=0){
+  isHost=true;
+  const A='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  code='ABC'[b]+Array.from({length:4},()=>A[Math.floor(Math.random()*A.length)]).join('');
+  players=[{name,token,conn:null}];
+  const p=peer=new Peer(PREFIX+code,BROKERS[b]);
+  peer.on('open',()=>{ready();note='';broadcast();});
+  peer.on('connection',conn=>{
+    conn.on('data',m=>onHost(conn,m));
+    conn.on('close',()=>{
+      const i=players.findIndex(p=>p.conn===conn);
+      if(i<0)return;
+      if(game)players[i].conn=null;else players.splice(i,1);
+      broadcast();
+    });
+  });
+  peer.on('disconnected',()=>{if(peer&&!peer.destroyed)peer.reconnect();});
+  peer.on('error',e=>{
+    if(p!==peer)return;
+    if(view)return say('Aloqa xatosi: '+e.type);
+    p.destroy();
+    if(b+1<BROKERS.length)openRoom(name,b+1);else reset(BLOCKED+' (server javob bermadi)');
+  });
+}
+function onHost(conn,m){
+  if(!m||typeof m!=='object')return;
+  if(m.type==='join'){
+    let p=players.find(x=>x.token===m.token);
+    if(p){p.conn=conn;}
+    else if(game||players.length>=5){conn.send({type:'no',text:game?"O'yin boshlanib bo'lgan":"Xona to'la"});return;}
+    else players.push({name:String(m.name).slice(0,14),token:m.token,conn});
+    broadcast();return;
+  }
+  const i=players.findIndex(p=>p.conn===conn);
+  if(i>=0&&game&&act(game,i,m))broadcast();
+}
+function viewFor(i){
+  const v={type:'view',me:i,names:players.map(p=>p.name),online:players.map((p,k)=>k===0||!!p.bot||!!(p.conn&&p.conn.open)),started:!!game};
+  if(game){
+    const g=game;
+    Object.assign(v,{hand:g.hands[i],counts:g.hands.map(h=>h.length),deck:g.deck.length,trump:g.trump,trumpCard:g.trumpCard,att:g.att,def:g.def,table:g.table,passed:g.passed,taking:g.taking,limit:g.limit,over:g.over,loser:g.loser});
+  }
+  return v;
+}
+function broadcast(){
+  players.forEach((p,i)=>{if(i&&p.conn&&p.conn.open)p.conn.send(viewFor(i));});
+  view=viewFor(0);render();runBots();
+}
+
+/* MEHMON */
+function join(c,name){online(()=>enterRoom(c,name));}
+function enterRoom(c,name){
+  isHost=false;code=c;
+  peer=new Peer();
+  const connect=()=>{
+    hostConn=peer.connect(PREFIX+code,BROKERS['ABC'.indexOf(code[0])]||BROKERS[0]);
+    hostConn.on('open',()=>hostConn.send({type:'join',name,token}));
+    hostConn.on('data',m=>{
+      if(m.type==='no')return reset(m.text);
+      ready();note='';view=m;render();
+    });
+    hostConn.on('close',()=>{say('Aloqa uzildi, qayta ulanmoqda…');setTimeout(()=>{if(peer&&!peer.destroyed)connect();},2000);});
+  };
+  peer.once('open',connect);
+  peer.on('disconnected',()=>{if(peer&&!peer.destroyed)peer.reconnect();});
+  peer.on('error',e=>{
+    if(!view)reset(e.type==='peer-unavailable'?'Bunday xona topilmadi':'Ulanib bo\'lmadi: '+e.type);
+    else{say('Aloqa xatosi, qayta urinilmoqda…');setTimeout(()=>{if(peer&&!peer.destroyed&&!(hostConn&&hostConn.open))connect();},3000);}
+  });
+}
+function send(m){
+  sel=null;
+  if(isHost){if(act(game,0,m))broadcast();}
+  else if(hostConn&&hostConn.open)hostConn.send(m);
+}
+
+/* EKRAN */
+function card(c,attr='',cls=''){
+  const s=suit(c),tag=attr?'button':'div';
+  return `<${tag} class="card ${s===1||s===2?'red':''} ${cls}" ${attr}>${RANKS[rank(c)]}<b>${SUITS[s]}</b></${tag}>`;
+}
+function render(){
+  const v=view;
+  if(!v.started){
+    app.innerHTML=`<h1>Xona</h1><div class="box"><div class="muted">Do'stlaringizga shu kodni yuboring</div><div class="code">${esc(code)}</div>
+    <button class="alt" id="copy">Taklif havolasini nusxalash</button></div>
+    <div class="box">${v.names.map((n,i)=>`<div>👤 ${esc(n)}${i===v.me?' (siz)':''}</div>`).join('')}</div>
+    ${isHost?`<button id="start" ${v.names.length<2?'disabled':''}>O'yinni boshlash</button>`:'<p class="muted">Xona egasi boshlashini kuting…</p>'}<p id="msg">${esc(note)}</p>`;
+    document.getElementById('copy').onclick=()=>{
+      const link=location.href.split('#')[0]+'#'+code;
+      (navigator.clipboard?navigator.clipboard.writeText(link):Promise.reject()).then(()=>say('Nusxalandi')).catch(()=>say(link));
+    };
+    if(isHost)document.getElementById('start').onclick=()=>{game=newGame(players.length);broadcast();};
+    return;
+  }
+  const me=v.me, g={...v,hands:v.counts.map((n,i)=>i===me?v.hand:Array(n).fill(-1))};
+  if(!v.hand.includes(sel))sel=null;
+  const defending=me===v.def, open=v.table.filter(t=>t.d===null).length;
+  let status;
+  if(v.over)status=v.loser===null?'Durrang!':v.loser===me?'Siz durak bo\'ldingiz 🙃':esc(v.names[v.loser])+' durak!';
+  else if(defending)status=v.taking?'Siz kartalarni olyapsiz':open?'Himoyalaning: kartani tanlang':'Hujumni kuting';
+  else if(!v.hand.length)status='Siz chiqdingiz 🎉';
+  else if(!v.table.length)status=me===v.att?'Sizning yurishingiz':esc(v.names[v.att])+' yuryapti';
+  else status=v.taking?esc(v.names[v.def])+' olyapti: yana tashlashingiz mumkin':open?'Himoyani kuting':'Yana tashlang yoki "Bita" bosing';
+  app.innerHTML=`<button id="menu" class="alt" style="margin-bottom:10px;padding:8px 12px">‹ Menyu</button><div class="row">${v.names.map((n,i)=>i===me?'':`<div class="pl ${i===v.def||i===v.att?'act':''}">${i===v.def?'🛡':i===v.att?'⚔️':'👤'} ${esc(n)} · ${v.counts[i]}${v.online[i]?'':' ⚠️'}${v.passed.includes(i)?' ✓':''}</div>`).join('')}</div>
+  <div class="row box" style="margin-top:12px">${v.deck?card(v.trumpCard):''}<div>Kozir: <b>${SUITS[v.trump]}</b><br><span class="muted">Koloda: ${v.deck}</span></div></div>
+  <div class="table">${v.table.map((t,i)=>`<div class="pair" data-i="${i}">${card(t.a)}${t.d===null?'':card(t.d)}</div>`).join('')}</div>
+  <p id="msg">${status}</p>
+  <div class="hand">${[...v.hand].sort((a,b)=>(suit(a)===v.trump)-(suit(b)===v.trump)||rank(a)-rank(b)||a-b).map(c=>card(c,`data-c="${c}"`,sel===c?'sel':'')).join('')}</div>
+  <div class="row" style="justify-content:center">
+  ${defending&&!v.over&&!v.taking&&open?'<button id="take">Olaman</button>':''}
+  ${canPass(g,me)?`<button id="pass">${v.taking?'Bo\'ldi':'Bita'}</button>`:''}
+  ${v.over&&isHost?'<button id="again">Yana o\'ynash</button>':''}
+  </div><p class="muted" style="text-align:center">${defending?'🛡 Siz himoyadasiz':''}${note?' '+esc(note):''}</p>`;
+  app.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{
+    const c=+b.dataset.c;
+    if(defending){
+      const ok=v.table.map((t,i)=>i).filter(i=>canDefend(g,me,c,i));
+      if(ok.length===1)return send({type:'defend',card:c,i:ok[0]});
+      sel=ok.length?c:null;render();
+      if(ok.length)say('Qaysi kartani yopasiz? Ustiga bosing');else say('Bu karta bilan yopib bo\'lmaydi');
+    }else if(canAttack(g,me,c))send({type:'attack',card:c});
+    else say('Bu kartani hozir tashlab bo\'lmaydi');
+  });
+  app.querySelectorAll('.pair').forEach(e=>e.onclick=()=>{
+    if(sel!==null&&canDefend(g,me,sel,+e.dataset.i))send({type:'defend',card:sel,i:+e.dataset.i});
+  });
+  const on=(id,f)=>{const e=document.getElementById(id);if(e)e.onclick=f;};
+  on('menu',()=>{const b=document.getElementById('menu');if(v.over||b.dataset.sure)return reset('');b.dataset.sure=1;b.textContent='Chiqish uchun yana bosing';});
+  on('take',()=>send({type:'take'}));
+  on('pass',()=>send({type:'pass'}));
+  on('again',()=>{game=newGame(players.length);broadcast();});
+}
+home();
+</script>
+</body>
+</html>
